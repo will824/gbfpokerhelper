@@ -1,0 +1,26 @@
+{
+    "name": "GBF Poker Helper",
+    "author": "Will CorSan",
+    "version": "1.0.1",
+    "description": "Counts cards in double-up-or-low and provides probabilities",
+    "permissions": ["activeTab","declarativeContent"],
+    "background": {
+        "service_worker": "gbfpokerhelper_background.js"
+    },
+    "devtools_page" : "html/gbfpokerhelper_devtools.html",    
+    "action": {
+        "default_icon": {
+            "16": "images/gbfpoker_16.png",
+            "32": "images/gbfpoker_32.png",
+            "48": "images/gbfpoker_48.png",
+            "128": "images/gbfpoker_128.png"
+        }
+    },
+    "icons": {
+        "16": "images/gbfpoker_16.png",
+        "32": "images/gbfpoker_32.png",
+        "48": "images/gbfpoker_48.png",
+        "128": "images/gbfpoker_128.png"
+    },
+    "manifest_version": 3
+  }
