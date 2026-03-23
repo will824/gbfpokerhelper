@@ -7,7 +7,7 @@ const URL_DOUBLEUP_RETIRE = "casino_poker/poker_double_retire";
 const suitsNumbers = {
     "1" : "Clubs",
     "2" : "Hearts",
-    "3" : "Diamonds",    
+    "3" : "Diamonds",
     "4" : "Spades"
 };
 
@@ -39,33 +39,50 @@ const fullDeck = {
 chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_panel.html", function(extensionPanel){
 
     // To show messages
-    var messageTextArea;
+    let messageTextArea;
 
     // Mapped to the HTML component of the probabilities
-    var probHigherCard;
-    var probDrawSameCard;
-    var probLowerCard;
+    let probHigherCard;
+    let probDrawSameCard;
+    let probLowerCard;
 
     // Create a new current deck
-    var currentDeck = JSON.parse(JSON.stringify(fullDeck));
+    let currentDeck = JSON.parse(JSON.stringify(fullDeck));
 
     // Flag that stores if its the first turn to perform initialization of deck
-    var firstTurn = true;
+    let firstTurn = true;
+
+    // Guard flag: ensures the network listener is only registered once, regardless
+    // of how many times the user switches to or from this DevTools panel.
+    let networkListenerRegistered = false;
 
     extensionPanel.onShown.addListener(function(panelWindow) {
-        
+
         // Map the variables to the  HTML components for display
         messageTextArea = panelWindow.document.getElementById('messageTextArea');
         probHigherCard = panelWindow.document.getElementById('probHigherCard');
         probLowerCard = panelWindow.document.getElementById('probLowerCard');
         probDrawSameCard = panelWindow.document.getElementById('probDrawSameCard');
 
-        // Needed to retrieve the results of each bet and calculate the probabilities
-        chrome.devtools.network.onRequestFinished.addListener(function(request){    
-            processRequest(request);
-        });
+        // Register the network listener only once. onShown fires every time the
+        // panel is focused, so without this guard each visit would stack a new
+        // listener and process every request multiple times.
+        if(!networkListenerRegistered){
+            chrome.devtools.network.onRequestFinished.addListener(function(request){
+                processRequest(request);
+            });
+            networkListenerRegistered = true;
+        }
 
     });
+
+    /**
+     * Appends a message to the activity log.
+     * @param {string} message
+     */
+    function appendLog(message){
+        messageTextArea.value += (messageTextArea.value ? "\n" : "") + message;
+    }
 
     /**
      * Main function used to analyze the results and calculate the probabilities
@@ -75,43 +92,47 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
 
         // This method is needed to get the real response of the request
         request.getContent((body) => {
-            
-            console.log("Processing request response data: ");  
-            
+
+            console.log("Processing request response data: ");
+
             // If the object exists and contains a request
             if(request && request.request){
 
                 // Verify what type of message was received: Start, Bet Result or Retire and mapped to their response URL.
-                
+
                 if(request.request.url.includes(URL_DOUBLEUP_START)){
                     // Please note that every time we decide to continue playing this URL is invoqued.
                     console.log("Playing Double up!!");
-                    // Retrieve the response's body  
-                    var responseBodyJson = JSON.parse(body)
-                    // Get the first card given
-                    var card_first = responseBodyJson.card_first;
-                    // If it is the first turn then we need to initialize deck and remove the first card.
-                    if(firstTurn){
-                        initializeDeck();
-                        updateDeck([card_first]);
+                    try {
+                        const responseBodyJson = JSON.parse(body);
+                        const card_first = responseBodyJson.card_first;
+                        // If it is the first turn then we need to initialize deck and remove the first card.
+                        if(firstTurn){
+                            initializeDeck();
+                            updateDeck([card_first]);
+                        }
+                    } catch(e) {
+                        console.error("Failed to parse poker_double_start response: ", e);
                     }
                 }else if(request.request.url.includes(URL_DOUBLEUP_RESULT)){
                     // Response given after we execute a bet
                     console.log("Double up Result!!");
-                    var responseBodyJson = JSON.parse(body)
-                    
-                    // Get the cards from the response
-                    var card_first = responseBodyJson.card_first;
-                    var card_second = responseBodyJson.card_second;
-                    var result = responseBodyJson.result;
+                    try {
+                        const responseBodyJson = JSON.parse(body);
+                        const card_first = responseBodyJson.card_first;
+                        const card_second = responseBodyJson.card_second;
+                        const result = responseBodyJson.result;
 
-                    // We can either win/lose/draw
-                    if(result && result == 'lose'){
-                        // Reset the game.
-                        resetTurn(result);
-                    }else{
-                        // Update the deck and remove the cards (as they will not appear again)
-                        updateDeck([card_first, card_second]);
+                        // We can either win/lose/draw
+                        if(result && result == 'lose'){
+                            // Reset the game.
+                            resetTurn(result);
+                        }else{
+                            // Update the deck and remove the cards (as they will not appear again)
+                            updateDeck([card_first, card_second]);
+                        }
+                    } catch(e) {
+                        console.error("Failed to parse poker_double_result response: ", e);
                     }
                 }else if(request.request.url.includes(URL_DOUBLEUP_RETIRE)){
                     // Reset turn, we retired
@@ -119,16 +140,16 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
                 }
 
             }
-            
+
 
         });
     }
 
-    
+
     /**
      *  Init full deck when user starts, remove first turn flag.
      */
-    function initializeDeck(){        
+    function initializeDeck(){
         console.log("First turn. Initializing deck.")
         messageTextArea.value = "First turn. Initializing deck.";
         // Initializes the deck by copying the Full Deck
@@ -140,10 +161,10 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
      * Resets the variables, as the turn finished.
      * @param {string} result The fact of resseting turn, normally lose or retire.
      */
-    function resetTurn(result){        
+    function resetTurn(result){
         console.log("Status: "+result+". Resetting turn.")
-        messageTextArea.value += "\n" + "Status: "+result+". Resetting turn.";
-        probHigherCard.value = "";        
+        appendLog("Status: "+result+". Resetting turn.");
+        probHigherCard.value = "";
         probLowerCard.value = "";
         probDrawSameCard.value = "";
         firstTurn = true;
@@ -155,16 +176,15 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
      */
     function updateDeck(cardsToRemove){
         console.log("Update deck. Cards to remove: "+cardsToRemove);
-        messageTextArea.value += "\n" + "Update deck. Cards to remove: "+translateCardName(cardsToRemove);
+        appendLog("Update deck. Cards to remove: "+translateCardName(cardsToRemove));
 
-        var cardFocus;
+        let cardFocus;
 
         // Remove the cards from the current deck
-        for(i in cardsToRemove){
-            var card = cardsToRemove[i];
-            var cardSplitArray = card.split("_");
-            var cardNumber = cardSplitArray[1];
-            var cardsAvailable = currentDeck[""+cardNumber+""];
+        for(const card of cardsToRemove){
+            const cardSplitArray = card.split("_");
+            const cardNumber = cardSplitArray[1];
+            const cardsAvailable = currentDeck[""+cardNumber+""];
             const index = cardsAvailable.indexOf(card);
             if (index > -1) {
                 cardsAvailable.splice(index, 1);
@@ -180,17 +200,17 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
      * @param {string} cardFocus This card represents the focus to calculate the new probability, normally is the second card we receive.
      */
     function calculateProbability(cardFocus){
-        
+
         console.log("Calculate probability and updating fields");
-        messageTextArea.value += "\n" + "Updating probabilities with card focus: "+translateCardName(cardFocus);
+        appendLog("Updating probabilities with card focus: "+translateCardName(cardFocus));
 
-        var totalCount = getTotalRemainingCards();
-        var higherCount = getRemainingNumberOfCards(totalCount, cardFocus, true);
-        var lowerCount = getRemainingNumberOfCards(totalCount, cardFocus, false);
+        const totalCount = getTotalRemainingCards();
+        const higherCount = getRemainingNumberOfCards(totalCount, cardFocus, true);
+        const lowerCount = getRemainingNumberOfCards(totalCount, cardFocus, false);
 
-        var probHigh = round((higherCount/totalCount)*100,2);
-        var probLow = round(((lowerCount/totalCount)*100),2);
-        var probDraw = round(100 - (probHigh + probLow),2);
+        const probHigh = round((higherCount/totalCount)*100,2);
+        const probLow = round(((lowerCount/totalCount)*100),2);
+        const probDraw = round(100 - (probHigh + probLow),2);
 
         probHigherCard.value = probHigh;
         probLowerCard.value = probLow;
@@ -199,8 +219,8 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
 
     /**
      * Rounds the numerical value. Found in StackOverflown
-     * @param {number} value 
-     * @param {number} decimals 
+     * @param {number} value
+     * @param {number} decimals
      */
     function round(value, decimals) {
         return Number(Math.round(value+'e'+decimals)+'e-'+decimals);
@@ -211,9 +231,9 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
      */
     function getTotalRemainingCards(){
 
-        var count = 0;
+        let count = 0;
 
-        for (var key in currentDeck) {
+        for (const key in currentDeck) {
             count += currentDeck[key].length;
         }
 
@@ -227,10 +247,10 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
      * @param {boolean} higher true: count higher values, low: count lower values
      */
     function getRemainingNumberOfCards(totalCount, cardFocus, higher){
-        var count = 0;
+        let count = 0;
 
-        var cardSplitArray = cardFocus.split("_");
-        var cardNumber = parseInt(cardSplitArray[1]);
+        const cardSplitArray = cardFocus.split("_");
+        const cardNumber = parseInt(cardSplitArray[1]);
 
         // No card is either higher than 1
         if(cardNumber == 1 && higher){
@@ -239,13 +259,13 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
 
         // All cards are lower than 1, except the 1s themselves
         if(cardNumber == 1 && !higher){
-            var numberOnes = currentDeck["1"].length;
+            const numberOnes = currentDeck["1"].length;
             return totalCount - numberOnes;
         }
- 
+
         // Iterate over the deck and compare the numbers to count higher/lower values
-        for (var key in currentDeck) {
-            var keyNumber = parseInt(key);
+        for (const key in currentDeck) {
+            const keyNumber = parseInt(key);
             // We do not count the same values
             if(keyNumber == cardNumber){
                 continue;
@@ -259,7 +279,7 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
                     if(keyNumber != 1 && keyNumber < cardNumber){
                         count += currentDeck[key].length;
                     }
-                }            
+                }
             }
         }
         return count;
@@ -267,24 +287,24 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
 
     /**
      * The game stores the decks as combination of suit_number, where suits are from 1:4, this function resolves that aliases to show a more understanding way.
-     * @param {string|array} cards 
+     * @param {string|array} cards
      */
     function translateCardName(cards){
 
-        var translation = "";
+        let translation = "";
 
         if(cards instanceof Array){
             translation = [];
-            for(i = 0; i<cards.length; i++){
-                var cardArray = cards[i].split("_");
-                var cardSuit = suitsNumbers[""+cardArray[0]+""];
-                var tmpTranslation = cardArray[1] + " of " + cardSuit;
+            for(let i = 0; i < cards.length; i++){
+                const cardArray = cards[i].split("_");
+                const cardSuit = suitsNumbers[""+cardArray[0]+""];
+                const tmpTranslation = cardArray[1] + " of " + cardSuit;
                 translation.push(tmpTranslation);
-                
+
             }
         }else if(typeof(cards) === "string"){
-            var cardArray = cards.split("_");
-            var cardSuit = suitsNumbers[""+cardArray[0]+""];
+            const cardArray = cards.split("_");
+            const cardSuit = suitsNumbers[""+cardArray[0]+""];
             translation = cardArray[1] + " of " + cardSuit;
         }
 
