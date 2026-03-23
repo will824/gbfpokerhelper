@@ -2,6 +2,7 @@
 const URL_DOUBLEUP_START = "casino_poker/poker_double_start";
 const URL_DOUBLEUP_RESULT = "casino_poker/poker_double_result";
 const URL_DOUBLEUP_RETIRE = "casino_poker/poker_double_retire";
+const URL_POKER_DEAL = "casino_poker/poker_deal";
 
 // Constant to translate first number code to suits
 const suitsNumbers = {
@@ -9,6 +10,12 @@ const suitsNumbers = {
     "2" : "Hearts",
     "3" : "Diamonds",
     "4" : "Spades"
+};
+
+// Constant to translate second number code to card value names
+const valueNames = {
+    "1": "A (1)", "2": "2", "3": "3", "4": "4", "5": "5", "6": "6", "7": "7",
+    "8": "8", "9": "9", "10": "10", "11": "J (11)", "12": "Q (12)", "13": "K (13)"
 };
 
 
@@ -46,6 +53,13 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
     let probDrawSameCard;
     let probLowerCard;
 
+    // Mapped to the HTML components for focus card and remaining card count
+    let focusCardDisplay;
+    let cardsRemainingDisplay;
+
+    // Mapped to the per-value deck tracker cells (keyed by card value 1–13)
+    let deckValCells = {};
+
     // Create a new current deck
     let currentDeck = JSON.parse(JSON.stringify(fullDeck));
 
@@ -63,6 +77,11 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
         probHigherCard = panelWindow.document.getElementById('probHigherCard');
         probLowerCard = panelWindow.document.getElementById('probLowerCard');
         probDrawSameCard = panelWindow.document.getElementById('probDrawSameCard');
+        focusCardDisplay = panelWindow.document.getElementById('focusCard');
+        cardsRemainingDisplay = panelWindow.document.getElementById('cardsRemaining');
+        for (let v = 1; v <= 13; v++) {
+            deckValCells[v] = panelWindow.document.getElementById('deckVal_' + v);
+        }
 
         // Register the network listener only once. onShown fires every time the
         // panel is focused, so without this guard each visit would stack a new
@@ -137,6 +156,9 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
                 }else if(request.request.url.includes(URL_DOUBLEUP_RETIRE)){
                     // Reset turn, we retired
                     resetTurn("retire");
+                }else if(request.request.url.includes(URL_POKER_DEAL)){
+                    // Max wins reached — the game ended naturally, not via retire or lose
+                    resetTurn("win");
                 }
 
             }
@@ -155,6 +177,9 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
         // Initializes the deck by copying the Full Deck
         currentDeck = JSON.parse(JSON.stringify(fullDeck));
         firstTurn = false;
+        focusCardDisplay.value = "";
+        cardsRemainingDisplay.value = "";
+        updateDeckTracker();
     }
 
     /**
@@ -167,6 +192,11 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
         probHigherCard.value = "";
         probLowerCard.value = "";
         probDrawSameCard.value = "";
+        focusCardDisplay.value = "";
+        cardsRemainingDisplay.value = "";
+        for (let v = 1; v <= 13; v++) {
+            deckValCells[v].textContent = "";
+        }
         firstTurn = true;
     }
 
@@ -215,6 +245,9 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
         probHigherCard.value = probHigh;
         probLowerCard.value = probLow;
         probDrawSameCard.value = probDraw;
+        focusCardDisplay.value = translateCardName(cardFocus);
+        cardsRemainingDisplay.value = totalCount;
+        updateDeckTracker();
     }
 
     /**
@@ -225,6 +258,15 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
     function round(value, decimals) {
         return Number(Math.round(value+'e'+decimals)+'e-'+decimals);
       }
+
+    /**
+     * Updates the per-value deck tracker cells to reflect current remaining card counts.
+     */
+    function updateDeckTracker(){
+        for (let v = 1; v <= 13; v++) {
+            deckValCells[v].textContent = currentDeck[""+v+""].length;
+        }
+    }
 
     /**
      * Get the total remaining cards in the current deck
@@ -298,14 +340,14 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
             for(let i = 0; i < cards.length; i++){
                 const cardArray = cards[i].split("_");
                 const cardSuit = suitsNumbers[""+cardArray[0]+""];
-                const tmpTranslation = cardArray[1] + " of " + cardSuit;
+                const tmpTranslation = valueNames[cardArray[1]] + " of " + cardSuit;
                 translation.push(tmpTranslation);
 
             }
         }else if(typeof(cards) === "string"){
             const cardArray = cards.split("_");
             const cardSuit = suitsNumbers[""+cardArray[0]+""];
-            translation = cardArray[1] + " of " + cardSuit;
+            translation = valueNames[cardArray[1]] + " of " + cardSuit;
         }
 
         return translation;
