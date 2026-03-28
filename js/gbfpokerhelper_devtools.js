@@ -1,15 +1,16 @@
 // URL result of every bet in Poker
-const URL_DOUBLEUP_START = "casino_poker/poker_double_start";
+const URL_DOUBLEUP_START  = "casino_poker/poker_double_start";
 const URL_DOUBLEUP_RESULT = "casino_poker/poker_double_result";
 const URL_DOUBLEUP_RETIRE = "casino_poker/poker_double_retire";
-const URL_POKER_DEAL = "casino_poker/poker_deal";
+const URL_POKER_DEAL      = "casino_poker/poker_deal";
+const URL_POKER_DRAW      = "casino_poker/poker_draw";
 
 // Constant to translate first number code to suits
 const suitsNumbers = {
-    "1" : "Clubs",
+    "1" : "Spades",
     "2" : "Hearts",
     "3" : "Diamonds",
-    "4" : "Spades"
+    "4" : "Clubs"
 };
 
 // Constant to translate second number code to card value names
@@ -60,6 +61,20 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
     // Mapped to the per-value deck tracker cells (keyed by card value 1–13)
     let deckValCells = {};
 
+    // 5-card phase UI elements
+    let dealtCardsSection;
+    let dealtCardsDisplay;
+    let recommendBtn;
+    let recommendOutput;
+    let drawResultSection;
+    let drawResultDisplay;
+
+    // Holds the document of the panel window (needed to create DOM elements)
+    let panelDoc = null;
+
+    // Holds the 5 card codes from the most recent poker_deal response
+    let currentDealtCards = null;
+
     // Create a new current deck
     let currentDeck = JSON.parse(JSON.stringify(fullDeck));
 
@@ -70,17 +85,43 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
     // of how many times the user switches to or from this DevTools panel.
     let networkListenerRegistered = false;
 
+    // Guard flag: ensures the button listener is only registered once.
+    let buttonListenerRegistered = false;
+
     extensionPanel.onShown.addListener(function(panelWindow) {
 
         // Map the variables to the  HTML components for display
-        messageTextArea = panelWindow.document.getElementById('messageTextArea');
-        probHigherCard = panelWindow.document.getElementById('probHigherCard');
-        probLowerCard = panelWindow.document.getElementById('probLowerCard');
-        probDrawSameCard = panelWindow.document.getElementById('probDrawSameCard');
-        focusCardDisplay = panelWindow.document.getElementById('focusCard');
+        messageTextArea    = panelWindow.document.getElementById('messageTextArea');
+        probHigherCard     = panelWindow.document.getElementById('probHigherCard');
+        probLowerCard      = panelWindow.document.getElementById('probLowerCard');
+        probDrawSameCard   = panelWindow.document.getElementById('probDrawSameCard');
+        focusCardDisplay   = panelWindow.document.getElementById('focusCard');
         cardsRemainingDisplay = panelWindow.document.getElementById('cardsRemaining');
         for (let v = 1; v <= 13; v++) {
             deckValCells[v] = panelWindow.document.getElementById('deckVal_' + v);
+        }
+
+        // Map 5-card phase elements
+        panelDoc           = panelWindow.document;
+        dealtCardsSection  = panelWindow.document.getElementById('dealtCardsSection');
+        dealtCardsDisplay  = panelWindow.document.getElementById('dealtCardsDisplay');
+        recommendBtn       = panelWindow.document.getElementById('recommendBtn');
+        recommendOutput    = panelWindow.document.getElementById('recommendOutput');
+        drawResultSection  = panelWindow.document.getElementById('drawResultSection');
+        drawResultDisplay  = panelWindow.document.getElementById('drawResultDisplay');
+
+        if (!buttonListenerRegistered) {
+            recommendBtn.addEventListener('click', function() {
+                if (!currentDealtCards) return;
+                recommendBtn.disabled = true;
+                recommendOutput.textContent = 'Computing\u2026';
+                // Defer so the "Computing…" text renders before the heavy computation.
+                setTimeout(function() {
+                    const { recommendations, totalEvaluations, elapsedMs } = getTopRecommendations(currentDealtCards);
+                    renderRecommendations(recommendations, totalEvaluations, elapsedMs);
+                }, 0);
+            });
+            buttonListenerRegistered = true;
         }
 
         // Register the network listener only once. onShown fires every time the
@@ -156,8 +197,23 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
                 }else if(request.request.url.includes(URL_DOUBLEUP_RETIRE)){
                     // Reset turn, we retired
                     resetTurn("retire");
+                }else if(request.request.url.includes(URL_POKER_DRAW)){
+                    // Draw result: show final hand and win/loss to the player
+                    try {
+                        const responseBodyJson = JSON.parse(body);
+                        handlePokerDraw(responseBodyJson);
+                    } catch(e) {
+                        console.error("Failed to parse poker_draw response: ", e);
+                    }
                 }else if(request.request.url.includes(URL_POKER_DEAL)){
-                    // Max wins reached — the game ended naturally, not via retire or lose
+                    // New deal: save dealt cards, show the 5-card phase UI
+                    try {
+                        const responseBodyJson = JSON.parse(body);
+                        handlePokerDeal(responseBodyJson);
+                    } catch(e) {
+                        console.error("Failed to parse poker_deal response: ", e);
+                    }
+                    // Also reset the Double Up tracker for the new round
                     resetTurn("win");
                 }
 
@@ -167,6 +223,93 @@ chrome.devtools.panels.create("GBF Poker Helper", null, "/html/gbfpokerhelper_pa
         });
     }
 
+
+    /**
+     * Handles a poker_deal response: stores dealt cards and updates the 5-card phase UI.
+     * @param {Object} json Parsed poker_deal response body
+     */
+    function handlePokerDeal(json) {
+        const cardList = json.card_list;
+        if (!cardList) return;
+
+        currentDealtCards = ['1','2','3','4','5'].map(k => cardList[k]);
+
+        // Render the 5 dealt cards
+        dealtCardsDisplay.textContent = '';
+        for (const code of currentDealtCards) {
+            const span = panelDoc.createElement('span');
+            span.textContent = cardToDisplay(code);
+            dealtCardsDisplay.appendChild(span);
+        }
+
+        // Reset the UI for a fresh deal
+        recommendOutput.textContent = '';
+        recommendBtn.disabled = false;
+        drawResultSection.style.display = 'none';
+        drawResultDisplay.textContent = '';
+        drawResultDisplay.className = '';
+
+        appendLog('New deal: ' + currentDealtCards.map(cardToDisplay).join(' '));
+    }
+
+    /**
+     * Handles a poker_draw response: displays the final hand result.
+     * @param {Object} json Parsed poker_draw response body
+     */
+    function handlePokerDraw(json) {
+        const result   = json.result;   // "win" or "lose"
+        const handName = json.hand;     // e.g. "1000-Chip Straight"
+        const medalPay = parseInt(json.pay_medal, 10);
+        const medals   = json.medal ? json.medal.number : '?';
+
+        const finalCards = json.card_list
+            ? ['1','2','3','4','5'].map(k => json.card_list[k])
+            : [];
+        const cardStr = finalCards.map(cardToDisplay).join(' ');
+
+        const isWin = result === 'win';
+        drawResultDisplay.textContent =
+            (isWin ? '\u2705 WIN' : '\u274C LOSE') +
+            ' \u2014 ' + handName +
+            (isWin ? ' (+' + medalPay + ' medals)' : '') +
+            ' | Total: ' + medals +
+            ' | Hand: ' + cardStr;
+        drawResultDisplay.className = isWin ? 'win' : 'lose';
+
+        drawResultSection.style.display = 'block';
+        // Draw is done — reset the dealt area back to placeholder state
+        currentDealtCards = null;
+        dealtCardsDisplay.innerHTML = '<em style="color:#999">Waiting for deal\u2026</em>';
+        recommendOutput.textContent = '';
+        recommendBtn.disabled = true;
+
+        appendLog('Draw result: ' + result + ' \u2014 ' + handName);
+    }
+
+    /**
+     * Renders the top-N hold recommendations into the recommendOutput element.
+     * @param {Array} recs Output of getTopRecommendations()
+     */
+    function renderRecommendations(recs, totalEvaluations, elapsedMs) {
+        recommendOutput.textContent = '';
+
+        // Stats header
+        const stats = panelDoc.createElement('div');
+        stats.style.cssText = 'font-size:0.85em;color:#666;margin-bottom:6px';
+        stats.textContent = totalEvaluations.toLocaleString() + ' evaluations in ' + elapsedMs.toFixed(0) + ' ms';
+        recommendOutput.appendChild(stats);
+
+        recs.forEach(function(rec, idx) {
+            const div = panelDoc.createElement('div');
+            const holdStr = rec.heldCards.length === 0
+                ? 'nothing'
+                : rec.heldCards.map(cardToDisplay).join(' ');
+            const evStr = rec.ev.toFixed(3);
+            const handStr = rec.currentHand ? '  (' + rec.currentHand.handName + ')' : '';
+            div.textContent = (idx + 1) + '.  Hold: ' + holdStr + '  |  EV: ' + evStr + handStr;
+            recommendOutput.appendChild(div);
+        });
+    }
 
     /**
      *  Init full deck when user starts, remove first turn flag.

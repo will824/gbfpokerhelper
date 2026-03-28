@@ -1,7 +1,55 @@
 <html>
-<head></head>
+<head>
+<meta charset="UTF-8">
+<style>
+    #dealtCardsDisplay span {
+        display: inline-block;
+        font-size: 1.3em;
+        font-weight: bold;
+        margin-right: 8px;
+        padding: 2px 5px;
+        border: 1px solid #999;
+        border-radius: 4px;
+        background: #f9f9f9;
+    }
+    #recommendOutput div {
+        margin: 4px 0;
+        padding: 3px 6px;
+        background: #eef;
+        border-left: 3px solid #66a;
+    }
+    #drawResultDisplay {
+        padding: 4px 8px;
+        font-weight: bold;
+    }
+    #drawResultDisplay.win  { color: green; }
+    #drawResultDisplay.lose { color: red;   }
+</style>
+</head>
 <body>
     <h1>GBF Poker Helper</h1>
+
+    <!-- ═══════════════════════════════════════════ -->
+    <!--  5-CARD PHASE                               -->
+    <!-- ═══════════════════════════════════════════ -->
+    <p><b>5-Card Phase</b></p>
+
+    <div id="dealtCardsSection">
+        <div id="dealtCardsDisplay"><em style="color:#999">Waiting for deal…</em></div>
+        <br>
+        <button id="recommendBtn" disabled>Get Recommendation</button>
+        <div id="recommendOutput" style="margin-top:6px"></div>
+    </div>
+
+    <div id="drawResultSection" style="display:none">
+        <div id="drawResultDisplay"></div>
+    </div>
+
+    <hr>
+
+    <!-- ═══════════════════════════════════════════ -->
+    <!--  DOUBLE UP PHASE                            -->
+    <!-- ═══════════════════════════════════════════ -->
     <table>
         <tr>
             <td colspan="2"><p><b>Double UP Chance! - Probabilities</b></p></td>
