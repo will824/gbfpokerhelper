@@ -1,6 +1,31 @@
 # GBF Poker Helper
 
-A Chrome extension for Granblue Fantasy's Poker mini-game that tracks the deck and calculates real-time probabilities for the Double Up challenge.
+A Chrome extension for Granblue Fantasy's Poker mini-game that assists with both the main hand (deal phase) and the Double Up bonus round.
+
+- **Deal phase** — evaluates all 32 possible hold combinations and ranks them by Expected Value (EV), so you can make an informed hold decision before drawing.
+- **Double Up phase** — tracks every card drawn throughout a winning streak and recalculates the true Higher / Lower / Draw probabilities in real time.
+
+## Game Mechanics — Deal Phase
+
+Each round of GBF Poker begins with a **deal**: the player is dealt 5 cards from a 53-card deck (52 standard + 1 Joker). The player selects which cards to **hold**, then draws replacements for the rest. The final 5-card hand is evaluated against the payout table.
+
+- The Joker acts as a **universal wild card** — it can substitute for any card to complete the best possible hand.
+- Ace plays both **low** (A-2-3-4-5 straight) and **high** (10-J-Q-K-A straight).
+- The payout multipliers (relative to the bet amount) are:
+
+| Hand | Multiplier |
+|---|---|
+| Royal Straight Flush | ×250 |
+| Five of a Kind | ×60 |
+| Straight Flush | ×25 |
+| Four of a Kind | ×20 |
+| Full House | ×10 |
+| Flush | ×4 |
+| Straight | ×3 |
+| Three of a Kind | ×1 |
+| Two Pair | ×1 |
+| One Pair | ×0 |
+| No Pair | ×0 |
 
 ## Game Mechanics — Double Up
 
@@ -15,7 +40,15 @@ The Double Up is a bonus round in GBF Poker where you are shown a card and must 
 
 ## What This Extension Does
 
-The extension monitors GBF's network traffic through the Chrome DevTools panel and intercepts the Double Up API responses. It uses the card data returned by the game server to:
+The extension monitors GBF's network traffic through the Chrome DevTools panel and intercepts poker API responses. It uses the card data returned by the game server to:
+
+### Deal Phase
+
+1. **Detect the deal** — reads the 5 dealt cards from the `poker_deal` response.
+2. **Evaluate hold combinations** — tests all 32 possible hold patterns (2⁵) by computing the EV of each against the 48-card remaining deck.
+3. **Rank recommendations** — displays the top hold combinations sorted by EV descending, so you can immediately see the highest-value play.
+
+### Double Up Phase
 
 1. **Track the deck** — removes seen cards from its internal copy of the 52-card deck as they appear.
 2. **Calculate probabilities** — after each round, computes the percentage chance of drawing a Higher, Lower, or Equal card based on the cards still remaining in the deck.
@@ -41,13 +74,33 @@ Given the current focus card with value *V* and the remaining deck:
 
 All probabilities are shown as percentages rounded to 2 decimal places.
 
+### Expected Value Calculation
+
+For a given hold pattern, EV is the average multiplier across every possible draw outcome:
+
+$$EV = \frac{\sum_{\text{all draw combos}} \text{multiplier}(\text{final hand})}{\text{number of combos}}$$
+
+- The drawable pool is always the 53-card deck **minus the 5 dealt cards** (48 or fewer cards), so drawn-card exclusion is exact.
+- All 32 hold patterns (hold-none through hold-all) are evaluated and ranked.
+- Joker is handled as a full wild card during both hand evaluation and EV enumeration.
+
 ## Features
 
+**Deal Phase**
+- Hold recommendations ranked by Expected Value (EV) for all 32 hold combinations
+- Full hand evaluator supporting all 11 hand types (Royal Straight Flush → No Pair)
+- Joker handled as a universal wild card in both evaluation and EV calculation
+- EV computed against the correct 48-card remaining deck (dealt cards excluded)
+
+**Double Up Phase**
 - Real-time Higher / Draw / Lower probability display
 - Full 52-card deck tracking across an entire winning streak
-- Automatic deck reset on loss or retire
+- Automatic deck reset on loss, retire, or new deal
 - Activity log in the panel showing each card drawn and deck update
+
+**General**
 - Only activates on `game.granbluefantasy.jp`
+- No game interaction — reads network responses only
 
 ## Installation
 
@@ -63,14 +116,15 @@ The panel will automatically start listening for Double Up network activity once
 ## Project Structure
 
 ```
-gbfpokerhelper_background.js   — Service worker; restricts the extension to the GBF domain
-manifest.json                  — Chrome Extension Manifest V3 configuration
+gbfpokerhelper_background.js      — Service worker; restricts the extension to the GBF domain
+manifest.json                     — Chrome Extension Manifest V3 configuration
 html/
-  gbfpokerhelper_devtools.html — DevTools page entry point
-  gbfpokerhelper_panel.html    — The visible panel UI (probabilities + log)
+  gbfpokerhelper_devtools.html    — DevTools page entry point
+  gbfpokerhelper_panel.html       — The visible panel UI (recommendations + probabilities + log)
 js/
-  gbfpokerhelper_devtools.js   — Core logic: network listener, deck tracking, probability engine
-images/                        — Extension icons (16, 32, 48, 128 px)
+  gbfpokerhelper_devtools.js      — Core logic: network listener, deck tracking, probability engine
+  gbfpokerhelper_handevaluator.js — Hand evaluator and EV calculator for the deal phase
+images/                           — Extension icons (16, 32, 48, 128 px)
 ```
 
 ## License

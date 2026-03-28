@@ -4,6 +4,9 @@
 //   suit:  1=Spades  2=Hearts  3=Diamonds  4=Clubs
 //   rank:  1=Ace  2-10=pip  11=Jack  12=Queen  13=King
 //   Joker: "99_99"
+//
+// Internally cards are stored as integers: suit*100 + rank  (e.g. 205 = 2♥5)
+// Joker = 9999.  This avoids string splitting inside the hot evaluation loop.
 
 const HAND_NAMES = {
     1:  'Royal Straight Flush',
@@ -25,39 +28,39 @@ const HAND_MULTIPLIERS = {
     6: 4,   7: 3,  8: 1,  9: 1, 10: 0, 11: 0
 };
 
-// Full 53-card deck: 52 standard + 1 Joker
-const FULL_DECK_53 = (() => {
+const JOKER_INT = 9999;
+
+// Full 53-card deck as integers (suit*100+rank, plus 9999 for Joker)
+const FULL_DECK_53_INT = (() => {
     const deck = [];
     for (let s = 1; s <= 4; s++) {
         for (let r = 1; r <= 13; r++) {
-            deck.push(`${s}_${r}`);
+            deck.push(s * 100 + r);
         }
     }
-    deck.push('99_99');
+    deck.push(JOKER_INT);
     return deck;
 })();
 
 const SUIT_SYMBOLS = { 1: '\u2660', 2: '\u2665', 3: '\u2666', 4: '\u2663' }; // ♠ ♥ ♦ ♣
 const RANK_LABELS  = { 1: 'A', 11: 'J', 12: 'Q', 13: 'K' };
 
+/** Convert API card code string to internal integer. */
+function codeToInt(code) {
+    if (code === '99_99') return JOKER_INT;
+    const u = code.indexOf('_');
+    return parseInt(code, 10) * 100 + parseInt(code.slice(u + 1), 10);
+}
+
 /**
  * Returns a short display string for a card code.
- * e.g. "2_1" → "A♥",  "1_10" → "10♠",  "99_99" → "🃏"
+ * e.g. "2_1" -> "A\u2665",  "1_10" -> "10\u2660",  "99_99" -> "\uD83C\uDCCF"
  */
 function cardToDisplay(code) {
     if (code === '99_99') return '\uD83C\uDCCF'; // 🃏
     const [s, r] = code.split('_').map(Number);
     const rankLabel = RANK_LABELS[r] || String(r);
     return rankLabel + SUIT_SYMBOLS[s];
-}
-
-/**
- * Parses a card code into { joker, suit, rank }.
- */
-function parseCard(code) {
-    if (code === '99_99') return { joker: true, suit: null, rank: null };
-    const [s, r] = code.split('_').map(Number);
-    return { joker: false, suit: s, rank: r };
 }
 
 function makeResult(handId) {
@@ -68,85 +71,143 @@ function makeResult(handId) {
  * Returns true if the sorted rank array forms a valid straight.
  * Handles both Ace-low (A-2-3-4-5) and Ace-high (10-J-Q-K-A).
  */
-function isStraightRanks(sorted) {
-    if (new Set(sorted).size !== 5) return false;
-    if (sorted[4] - sorted[0] === 4) return true; // normal consecutive
-    // Ace-high: sorted as [1, 10, 11, 12, 13]
-    return sorted[0] === 1 && sorted[1] === 10 &&
-           sorted[2] === 11 && sorted[3] === 12 && sorted[4] === 13;
+function isStraightRanks(r0, r1, r2, r3, r4) {
+    // All 5 ranks already sorted ascending and guaranteed distinct (checked by caller).
+    if (r4 - r0 === 4) return true;
+    // Ace-high: [1, 10, 11, 12, 13]
+    return r0 === 1 && r1 === 10 && r2 === 11 && r3 === 12 && r4 === 13;
 }
 
 /**
- * Evaluates a 5-card hand with no Jokers.
- * @param {Array<{suit,rank}>} parsed - array of 5 parsed non-joker cards
+ * Evaluates a 5-card hand given as 5 integers (no Jokers).
+ * Returns hand id (1=best .. 11=worst).
  */
-function evaluateNoJoker(parsed) {
-    const ranks  = parsed.map(c => c.rank).sort((a, b) => a - b);
-    const suits  = parsed.map(c => c.suit);
-    const isFlush    = suits.every(s => s === suits[0]);
-    const isStraight = isStraightRanks(ranks);
+function evaluateNoJokerInt(c0, c1, c2, c3, c4) {
+    // Extract suits and ranks
+    const s0 = (c0 / 100) | 0, r0 = c0 % 100;
+    const s1 = (c1 / 100) | 0, r1 = c1 % 100;
+    const s2 = (c2 / 100) | 0, r2 = c2 % 100;
+    const s3 = (c3 / 100) | 0, r3 = c3 % 100;
+    const s4 = (c4 / 100) | 0, r4 = c4 % 100;
 
-    const rankCounts = {};
-    for (const r of ranks) rankCounts[r] = (rankCounts[r] || 0) + 1;
-    const counts = Object.values(rankCounts).sort((a, b) => b - a);
+    const isFlush = s0 === s1 && s1 === s2 && s2 === s3 && s3 === s4;
+
+    // Sort ranks
+    let a = r0, b = r1, c = r2, d = r3, e = r4;
+    if (a > b) { let t = a; a = b; b = t; }
+    if (c > d) { let t = c; c = d; d = t; }
+    if (a > c) { let t = a; a = c; c = t; }
+    if (b > d) { let t = b; b = d; d = t; }
+    if (b > c) { let t = b; b = c; c = t; }
+    if (a > e) { let t = a; a = e; e = t; }  // insertion-sort last
+    if (b > e) { let t = b; b = e; e = t; }
+    if (c > e) { let t = c; c = e; e = t; }
+    if (d > e) { let t = d; d = e; e = t; }
+
+    // Duplicate check & straight
+    const allDistinct = a !== b && b !== c && c !== d && d !== e;
+    const isStraight  = allDistinct && isStraightRanks(a, b, c, d, e);
 
     if (isFlush && isStraight) {
-        // Royal Straight Flush: A-10-J-Q-K (sorted [1,10,11,12,13])
-        if (ranks[0] === 1 && ranks[1] === 10) return makeResult(1);
-        return makeResult(3); // Straight Flush
+        return (a === 1 && b === 10) ? 1 : 3; // Royal or Straight Flush
     }
-    if (counts[0] === 4) return makeResult(4); // Four of a Kind
-    if (counts[0] === 3 && counts[1] === 2) return makeResult(5); // Full House
-    if (isFlush)    return makeResult(6); // Flush
-    if (isStraight) return makeResult(7); // Straight
-    if (counts[0] === 3) return makeResult(8); // Three of a Kind
-    if (counts[0] === 2 && counts[1] === 2) return makeResult(9); // Two Pair
-    if (counts[0] === 2) return makeResult(10); // One Pair
-    return makeResult(11); // No Pair
+
+    // Count ranks using sorted array (faster than a hash for 5 cards)
+    // Groups: find runs of equal ranks
+    let cnt0 = 1, cnt1 = 0, cnt2 = 0, cnt3 = 0, groups = 1;
+    const ranks = [a, b, c, d, e];
+    for (let i = 1; i < 5; i++) {
+        if (ranks[i] === ranks[i - 1]) {
+            ranks[groups - 1]; // just counting
+        } else {
+            groups++;
+        }
+    }
+    // Count multiplicities directly from sorted array
+    let i = 0;
+    const cnts = [];
+    while (i < 5) {
+        let j = i;
+        while (j < 5 && ranks[j] === ranks[i]) j++;
+        cnts.push(j - i);
+        i = j;
+    }
+    cnts.sort((x, y) => y - x);
+    const top = cnts[0], second = cnts[1] || 0;
+
+    if (top === 4) return 4; // Four of a Kind
+    if (top === 3 && second === 2) return 5; // Full House
+    if (isFlush) return 6;
+    if (isStraight) return 7;
+    if (top === 3) return 8; // Three of a Kind
+    if (top === 2 && second === 2) return 9; // Two Pair
+    if (top === 2) return 10; // One Pair
+    return 11; // No Pair
 }
 
 /**
- * Evaluates a 5-card hand. Handles Jokers as universal wilds.
- * @param {string[]} cards - array of 5 card code strings
+ * Evaluates a 5-card hand given as integer codes. Handles Jokers as universal wilds.
+ * @param {number[]} cards5 - array of exactly 5 integer card codes
  * @returns {{ handId, handName, multiplier }}
  */
-function evaluateHand(cards) {
-    const parsed     = cards.map(parseCard);
-    const jokerCount = parsed.filter(c => c.joker).length;
-
-    if (jokerCount === 0) return evaluateNoJoker(parsed);
-
-    const nonJokerCards  = cards.filter(c => c !== '99_99');
-    const nonJokerParsed = nonJokerCards.map(parseCard);
-
-    // Five of a Kind: needs (jokerCount + maxSameRank) >= 5
-    if (nonJokerParsed.length > 0) {
-        const rankCounts = {};
-        for (const p of nonJokerParsed) rankCounts[p.rank] = (rankCounts[p.rank] || 0) + 1;
-        const maxCount = Math.max(...Object.values(rankCounts));
-        if (maxCount + jokerCount >= 5) return makeResult(2);
+function evaluateHandInt(cards5) {
+    let jokerCount = 0;
+    const nonJokers = [];
+    for (let i = 0; i < 5; i++) {
+        if (cards5[i] === JOKER_INT) jokerCount++;
+        else nonJokers.push(cards5[i]);
     }
 
-    // Brute-force: substitute each joker with every possible card and take the best result.
-    // 52 candidates per joker → 52 calls for 1 joker, 2704 for 2 jokers (both fast).
-    let bestHandId = 11;
+    if (jokerCount === 0) {
+        return makeResult(evaluateNoJokerInt(cards5[0], cards5[1], cards5[2], cards5[3], cards5[4]));
+    }
 
-    function trySubstitutions(depth, currentCards) {
-        if (depth === jokerCount) {
-            const result = evaluateNoJoker(currentCards.map(parseCard));
-            if (result.handId < bestHandId) bestHandId = result.handId;
-            return;
-        }
+    // Five of a Kind check: jokerCount + max same rank >= 5
+    const rankCnts = {};
+    for (const c of nonJokers) {
+        const r = c % 100;
+        rankCnts[r] = (rankCnts[r] || 0) + 1;
+    }
+    let maxRankCnt = 0;
+    for (const k in rankCnts) if (rankCnts[k] > maxRankCnt) maxRankCnt = rankCnts[k];
+    if (maxRankCnt + jokerCount >= 5) return makeResult(2);
+
+    // Brute-force substitution
+    let bestId = 11;
+    const n = nonJokers.length; // 4 or 3
+
+    if (jokerCount === 1) {
+        const a = nonJokers[0], b2 = nonJokers[1], c2 = nonJokers[2], d2 = nonJokers[3];
         for (let s = 1; s <= 4; s++) {
             for (let r = 1; r <= 13; r++) {
-                if (bestHandId === 1) return; // Can't beat Royal Straight Flush
-                trySubstitutions(depth + 1, [...currentCards, `${s}_${r}`]);
+                if (bestId === 1) break;
+                const sub = s * 100 + r;
+                const id = evaluateNoJokerInt(a, b2, c2, d2, sub);
+                if (id < bestId) bestId = id;
+            }
+            if (bestId === 1) break;
+        }
+    } else {
+        // 2+ jokers: general path (rare, still fast: 52^2 = 2704 iterations)
+        function trySubstitutions(depth, current) {
+            if (depth === jokerCount) {
+                const id = evaluateNoJokerInt(current[0], current[1], current[2], current[3], current[4]);
+                if (id < bestId) bestId = id;
+                return;
+            }
+            for (let s = 1; s <= 4; s++) {
+                for (let r = 1; r <= 13; r++) {
+                    if (bestId === 1) return;
+                    current.push(s * 100 + r);
+                    trySubstitutions(depth + 1, current);
+                    current.pop();
+                }
             }
         }
+        trySubstitutions(0, [...nonJokers]);
     }
 
-    trySubstitutions(0, nonJokerCards);
-    return makeResult(bestHandId);
+    return makeResult(bestId);
 }
 
 /**
@@ -154,37 +215,77 @@ function evaluateHand(cards) {
  * EV is expressed as a multiplier relative to the 1000-chip bet.
  *
  * @param {number[]} heldIndices - 0-based indices of cards to hold (e.g. [0, 2, 4])
- * @param {string[]} dealtCards  - array of exactly 5 card code strings
- * @returns {number} EV as a floating-point multiplier
+ * @param {number[]} dealtInts   - array of exactly 5 integer card codes
+ * @param {number[]} remainingInts - pre-filtered array of drawable integer card codes
+ * @returns {{ ev: number, evaluations: number }}
  */
-function computeEV(heldIndices, dealtCards) {
-    const heldCards = heldIndices.map(i => dealtCards[i]);
+function computeEV(heldIndices, dealtInts, remainingInts) {
+    const heldCards = heldIndices.map(i => dealtInts[i]);
     const drawCount = 5 - heldCards.length;
 
     if (drawCount === 0) {
-        return { ev: evaluateHand(heldCards).multiplier, evaluations: 1 };
+        return { ev: evaluateHandInt(heldCards).multiplier, evaluations: 1 };
     }
 
-    // 53-card deck minus the 5 dealt cards = 48 remaining
-    const remaining = FULL_DECK_53.filter(c => !dealtCards.includes(c));
-
+    const rem = remainingInts;
+    const remLen = rem.length;
     let totalMultiplier = 0;
-    let comboCount      = 0;
+    let comboCount = 0;
 
-    function combine(start, chosen) {
-        if (chosen.length === drawCount) {
-            totalMultiplier += evaluateHand([...heldCards, ...chosen]).multiplier;
+    // Inline combination enumeration for each draw count to avoid
+    // recursive call overhead on the hot path.
+    if (drawCount === 1) {
+        for (let i = 0; i < remLen; i++) {
+            const hand = [...heldCards, rem[i]];
+            totalMultiplier += evaluateHandInt(hand).multiplier;
             comboCount++;
-            return;
         }
-        for (let i = start; i < remaining.length; i++) {
-            chosen.push(remaining[i]);
-            combine(i + 1, chosen);
-            chosen.pop();
+    } else if (drawCount === 2) {
+        for (let i = 0; i < remLen - 1; i++) {
+            for (let j = i + 1; j < remLen; j++) {
+                const hand = [...heldCards, rem[i], rem[j]];
+                totalMultiplier += evaluateHandInt(hand).multiplier;
+                comboCount++;
+            }
+        }
+    } else if (drawCount === 3) {
+        for (let i = 0; i < remLen - 2; i++) {
+            for (let j = i + 1; j < remLen - 1; j++) {
+                for (let k = j + 1; k < remLen; k++) {
+                    const hand = [...heldCards, rem[i], rem[j], rem[k]];
+                    totalMultiplier += evaluateHandInt(hand).multiplier;
+                    comboCount++;
+                }
+            }
+        }
+    } else if (drawCount === 4) {
+        for (let i = 0; i < remLen - 3; i++) {
+            for (let j = i + 1; j < remLen - 2; j++) {
+                for (let k = j + 1; k < remLen - 1; k++) {
+                    for (let l = k + 1; l < remLen; l++) {
+                        const hand = [...heldCards, rem[i], rem[j], rem[k], rem[l]];
+                        totalMultiplier += evaluateHandInt(hand).multiplier;
+                        comboCount++;
+                    }
+                }
+            }
+        }
+    } else { // drawCount === 5
+        for (let i = 0; i < remLen - 4; i++) {
+            for (let j = i + 1; j < remLen - 3; j++) {
+                for (let k = j + 1; k < remLen - 2; k++) {
+                    for (let l = k + 1; l < remLen - 1; l++) {
+                        for (let m = l + 1; m < remLen; m++) {
+                            const hand = [rem[i], rem[j], rem[k], rem[l], rem[m]];
+                            totalMultiplier += evaluateHandInt(hand).multiplier;
+                            comboCount++;
+                        }
+                    }
+                }
+            }
         }
     }
 
-    combine(0, []);
     return { ev: comboCount > 0 ? totalMultiplier / comboCount : 0, evaluations: comboCount };
 }
 
@@ -193,9 +294,14 @@ function computeEV(heldIndices, dealtCards) {
  *
  * @param {string[]} dealtCards - array of exactly 5 card code strings
  * @param {number}   topN       - number of recommendations to return (default 3)
- * @returns {Array<{ heldIndices, heldCards, ev, currentHand }>}
+ * @returns {{ recommendations, totalEvaluations, elapsedMs }}
  */
 function getTopRecommendations(dealtCards, topN = 3) {
+    const dealtInts = dealtCards.map(codeToInt);
+    // Compute remaining deck once (48 cards) to reuse across all masks
+    const dealtSet = new Set(dealtInts);
+    const remainingInts = FULL_DECK_53_INT.filter(c => !dealtSet.has(c));
+
     const results = [];
     let totalEvaluations = 0;
     const t0 = performance.now();
@@ -205,11 +311,10 @@ function getTopRecommendations(dealtCards, topN = 3) {
         for (let i = 0; i < 5; i++) {
             if (mask & (1 << i)) heldIndices.push(i);
         }
-        const { ev, evaluations } = computeEV(heldIndices, dealtCards);
+        const { ev, evaluations } = computeEV(heldIndices, dealtInts, remainingInts);
         totalEvaluations += evaluations;
         const heldCards  = heldIndices.map(i => dealtCards[i]);
-        // currentHand is only meaningful when all 5 cards are held (mask = 31)
-        const currentHand = (heldCards.length === 5) ? evaluateHand(heldCards) : null;
+        const currentHand = (heldIndices.length === 5) ? evaluateHandInt(dealtInts) : null;
         results.push({ heldIndices, heldCards, ev, currentHand });
     }
 
