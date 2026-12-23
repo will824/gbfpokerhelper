@@ -1,5 +1,7 @@
 # GBF Poker Helper
 
+https://chromewebstore.google.com/detail/gbf-poker-helper/cihlfiablcjbjlkkjeoffllogieggbgm?authuser=0&hl=es-419
+
 A Chrome extension for Granblue Fantasy's Poker mini-game that assists with both the main hand (deal phase) and the Double Up bonus round.
 
 - **Deal phase** — evaluates all 32 possible hold combinations and ranks them by Expected Value (EV), so you can make an informed hold decision before drawing.
